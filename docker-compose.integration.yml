@@ -1,0 +1,85 @@
+# Integration topology for the Sage finance-landscape demo (config only).
+# Declares the Service Bus, SFTP drop, and the three glue services plus the
+# env wiring that connects Fineract and SuiteCRM. Sage reads this as config.
+
+networks:
+  default:
+    name: finance-landscape
+    external: true
+
+services:
+  activemq:
+    image: apache/activemq-classic:latest
+    container_name: activemq
+    ports:
+      - "61613:61613"   # STOMP (used by glue 2)
+      - "61616:61616"   # OpenWire
+      - "8161:8161"     # web console
+    restart: unless-stopped
+
+  sftp:
+    image: atmoz/sftp:latest
+    container_name: sftp
+    ports:
+      - "2222:22"
+    command: demo:demo:::drop
+    restart: unless-stopped
+
+  glue2-producer:
+    build: ./glue2-event-bridge
+    container_name: glue2-producer
+    command: python producer.py
+    environment:
+      FINERACT_URL: "https://fineract:8443"
+      FINERACT_USER: "mifos"
+      FINERACT_PASS: "password"
+      FINERACT_TENANT: "default"
+      ACTIVEMQ_HOST: "activemq"
+      ACTIVEMQ_PORT: "61613"
+      QUEUE: "/queue/fineract.client.activated"
+      POLL_SECONDS: "15"
+    depends_on: [activemq]
+
+  glue2-consumer:
+    build: ./glue2-event-bridge
+    container_name: glue2-consumer
+    command: python consumer.py
+    environment:
+      ACTIVEMQ_HOST: "activemq"
+      ACTIVEMQ_PORT: "61613"
+      QUEUE: "/queue/fineract.client.activated"
+      SUITECRM_URL: "http://suitecrm:80"
+      SUITECRM_CLIENT_ID: "<CLIENT_ID>"
+      SUITECRM_CLIENT_SECRET: "<CLIENT_SECRET>"
+      SUITECRM_USER: "admin"
+      SUITECRM_PASS: "Demo1234!"
+    depends_on: [activemq]
+
+  glue3-export:
+    build: ./glue3-batch-recon
+    command: python export.py
+    environment:
+      FINERACT_URL: "https://fineract:8443"
+      FINERACT_USER: "mifos"
+      FINERACT_PASS: "password"
+      FINERACT_TENANT: "default"
+      SFTP_HOST: "sftp"
+      SFTP_USER: "demo"
+      SFTP_PASS: "demo"
+      SFTP_DIR: "drop"
+    profiles: ["batch"]
+
+  glue3-load:
+    build: ./glue3-batch-recon
+    command: python load.py
+    environment:
+      SFTP_HOST: "sftp"
+      SFTP_USER: "demo"
+      SFTP_PASS: "demo"
+      SFTP_DIR: "drop"
+      SUITECRM_URL: "http://suitecrm:80"
+      SUITECRM_CLIENT_ID: "<CLIENT_ID>"
+      SUITECRM_CLIENT_SECRET: "<CLIENT_SECRET>"
+      SUITECRM_USER: "admin"
+      SUITECRM_PASS: "Demo1234!"
+    profiles: ["batch"]
